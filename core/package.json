@@ -1,0 +1,12 @@
+{
+  "name": "agent-session-bridge-core",
+  "version": "0.3.0-rc.1",
+  "description": "Provider-independent admission, replay, ownership and recovery rules",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "private": true,
+  "files": ["index.cjs", "index.d.ts", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.0.0" }
+}

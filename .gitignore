@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+*.db*
+*.sqlite*
+.env*
+.agent-session-bridge-mcp/
+.DS_Store
+coverage/

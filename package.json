@@ -1,0 +1,36 @@
+{
+  "name": "agent-session-bridge-mcp",
+  "version": "0.3.0-rc.2",
+  "description": "Agent Session Bridge MCP — delegate coding tasks to persistent local threads with operator approval and recovery",
+  "type": "module",
+  "bin": { "agent-session-bridge-mcp": "src/cli.js" },
+  "exports": "./src/bridge.js",
+  "engines": { "node": ">=24.14.0" },
+  "private": true,
+  "license": "MIT",
+  "files": [
+    "core/index.cjs",
+    "core/index.d.ts",
+    "core/package.json",
+    "core/README.md",
+    "src/bridge.js",
+    "src/cli.js",
+    "src/codex.js",
+    "src/contract.js",
+    "src/drivers.js",
+    "src/mcp.js",
+    "src/store.js",
+    "docs/contract.md",
+    "docs/codex.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "demo": "node src/cli.js demo",
+    "test": "node --test test/*.test.js",
+    "core:check": "node scripts/pack-core.js",
+    "bench": "node scripts/bench.js",
+    "smoke": "node scripts/consumer.js"
+  }
+}
