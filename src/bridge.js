@@ -19,6 +19,7 @@ function fail(code) {
 function transition(db, task, name, args) {
   if (name === 'task_run') {
     if (task.driver !== 'codex' || task.state !== 'approved') fail('not_approved')
+    if (task.approval !== args.approval) fail('review_required')
     if (task.resume && task.resume.port !== args.port) fail('session_endpoint_changed')
     const deadline = Date.now() + args.timeout
     return {
@@ -45,7 +46,7 @@ function transition(db, task, name, args) {
   if (name !== 'task_decide' || task.state !== 'pending') fail('not_pending')
   if (args.decision === 'deny') return { state: 'denied' }
 
-  if (task.driver === 'codex') return { state: 'approved' }
+  if (task.driver === 'codex') return { state: 'approved', ...(args.approval && { approval: args.approval }) }
 
   const active = db.prepare("SELECT id AS threadId, workspace FROM tasks WHERE state = 'running' LIMIT 2").all()
   const conflict = core.admission(task.id, task.workspace, 'simulation', active,
@@ -59,13 +60,16 @@ export class Bridge {
   #owner
   #directory
   #defaultModel
+  #project
 
-  constructor({ owner = 'local', directory, defaultModel } = {}) {
+  constructor({ owner = 'local', directory, defaultModel, project, existing = false } = {}) {
+    if (project !== undefined) checkOwner(project)
+    this.#project = project
     checkOwner(owner)
     this.#owner = owner
     if (defaultModel !== undefined) this.#defaultModel = checkModel(defaultModel)
     if (directory) this.#directory = resolve(directory)
-    this.#db = openStore(directory)
+    this.#db = openStore(directory, existing)
   }
 
   close() {
@@ -122,6 +126,7 @@ export class Bridge {
   #proposal(name, args) {
     const id = randomUUID()
     let { workspace, driver, model, input, steps = 1 } = args
+    if (name === 'task_start' && this.#project && workspace !== this.#project) fail('wrong_project')
     const task = { id, input, steps, state: 'pending', progress: 0, result: null }
     if (name === 'task_continue') {
       const prev = JSON.parse(this.#lookup(args.id).snapshot)
@@ -188,8 +193,10 @@ export class Bridge {
   }
 
   // Approval is an operator action. There is no decision tool on the wire.
-  decide(args) {
-    return this.#change('task_decide', validate('task_decide', args))
+  decide(args, approval) {
+    const value = validate('task_decide', args)
+    if (approval !== undefined) value.approval = approval
+    return this.#change('task_decide', value)
   }
 
   recover(input) {
@@ -198,9 +205,14 @@ export class Bridge {
 
   // Commit intent before opening a subprocess. Commit the submission boundary
   // separately, immediately before sending the turn. Never repeat either step.
-  async run(input, binary) {
+  async run(input, binary, reviewed) {
     const args = validate('task_run', input)
     checkBinary(binary)
+    if (reviewed !== undefined) {
+      if (!reviewed || typeof reviewed.input !== 'string' ||
+          typeof reviewed.approval !== 'string' || !/^[a-f0-9]{64}$/.test(reviewed.approval)) fail('review_required')
+      args.approval = reviewed.approval
+    }
     const fingerprint = createHash('sha256').update(binary).digest('hex')
     const receipt = this.#change('task_run', { ...args, fingerprint })
     const current = () => JSON.parse(this.#lookup(args.id).snapshot)
@@ -215,7 +227,8 @@ export class Bridge {
       this.#save(task)
       return true
     })
-    const result = await execute(binary, receipt.task, {
+    const turn = reviewed ? { ...receipt.task, input: reviewed.input } : receipt.task
+    const result = await execute(binary, turn, {
       directory: this.#directory,
       submit: (threadId, model) => update(['preparing'], { state: 'active', threadId, model }),
       started: turnId => update(['active', 'cancelling'], { turnId }),

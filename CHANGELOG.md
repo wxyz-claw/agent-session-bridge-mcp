@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-rc.3 — Local installation
+
+- Add a packaged stdio self-test, version reporting and absolute host configuration.
+- Bind new installations to a local project and require explicit review of each native prompt and optional bounded file. Preserve existing unconfigured commands and SQLite schema 3.
+- Prevent CLI lookups from silently creating a missing store. Document upgrades and rollback.
+- Add isolated native interoperability checks with synthetic loopback responses, including concurrent sessions and targeted cancellation.
+- Keep the 0.3.0-rc.1 control core and MIT license unchanged.
+
 ## 0.3.0-rc.2 — Source preview
 
 - Introduce the Agent Session Bridge MCP name and `agent-session-bridge-mcp` executable. Start with a fresh state directory for this preview.

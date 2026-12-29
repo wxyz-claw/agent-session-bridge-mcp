@@ -25,6 +25,12 @@ Use `agent-session-bridge-mcp call TOOL JSON --state DIR [--owner NAME]`. CLI an
 
 Owner, operation and workspace are case-sensitive labels matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`. Use the exact returned task UUID as `id`. Input must be a well-formed string of 1–512 Unicode code points for simulations or 1–8,192 for Codex, without NUL. Simulation steps are an integer from 1 through 20, default 1. Codex requires one step. An optional model label must match `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$`. Simulations reject a model. Unknown fields are rejected. The CLI and launcher select the owner. A tool argument cannot override it.
 
+## Configured operator commands
+
+`init` creates a new private project binding. The generated server arguments require this binding and its existing database. `config` prints the host entry without creating missing state. A command-line lookup of a missing store fails with `state_not_found`. The low-level `serve` and `task_start` interfaces can still initialize unconfigured state.
+
+In a configured project use `review`, `approve` and `deny` for native tasks. These commands are local only. `wrong_project` rejects a different workspace. `project_override` rejects runtime flags or a different owner. `unsafe_file` rejects a disallowed attachment. `review_required` means the supplied digest or action cannot authorize this launch. After `check_task_status`, read the current record. The approval digest binds the new prompt, optional file text, model selection, prior turn, project and binary path and port. It cannot certify the executable or listener identity. The database records the digest, the proposal and any returned answer. The CLI and endpoint can retain the full input.
+
 ## Codex transitions
 
 See the [operator guide](codex.md) for setup. Each approved launch uses a separate process. Disk-backed sessions have a persistent home, work directory and thread. In-memory launches use a temporary directory and an ephemeral thread. Multiple independent native sessions can share a workspace label. The simulation concurrency limits below do not apply.
@@ -90,7 +96,7 @@ SQLite commits the task and receipt together before returning success. The store
 | `ambiguous_state`, `unsafe_state`, `invalid_state`, `incompatible_state` | Check directory ownership, permissions and format. Leave unrelated databases alone |
 | Storage or I/O error | Resolve local disk or lock issues and check the receipt before retrying |
 
-For this preview start with a new private directory outside the checkout on a local POSIX filesystem. The new filename does not automatically import state from an earlier working title. Keep old state separate and reconcile outstanding tasks before switching. Keep the entire directory together at its original absolute path. The runtime verifies its working directory. Losing this directory also loses the replay ledger. There is no cleanup or retention limit. Stop old clients before upgrading. Back up the whole directory first. Opening a version 1 or 2 database migrates to version 3 transactionally, retaining receipts. Old tasks do not acquire a native history. A single existing `runbridge.sqlite` remains in place. New stores use `agent-session-bridge-mcp.sqlite`. Opening a directory with both fails. Use a matching backup to roll back the format.
+For a new installation choose a private directory outside the checkout on a local POSIX filesystem. Keep existing version 3 state at its original absolute path. The new filename does not automatically import state from an earlier working title. Keep old state separate and reconcile outstanding tasks before switching. Keep the entire directory together at its original absolute path. The runtime verifies its working directory. Losing this directory also loses the replay ledger. There is no cleanup or retention limit. Stop old clients before upgrading. Back up the whole directory first. Opening a version 1 or 2 database migrates to version 3 transactionally, retaining receipts. Old tasks do not acquire a native history. A single existing `runbridge.sqlite` remains in place. New stores use `agent-session-bridge-mcp.sqlite`. Opening a directory with both fails. Use a matching backup to roll back the format.
 
 ## Design boundary
 

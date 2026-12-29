@@ -1,0 +1,43 @@
+name: Installed CLI interoperability
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test an offline install with real CLI processes and loopback responses
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          curl --disable --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
+            --max-time 40 --max-filesize 90000000 -o "$work/runtime.zst" \
+            https://github.com/openai/codex/releases/download/rust-v0.173.0/codex-x86_64-unknown-linux-musl.zst
+          echo "5aa4a4b9e98f1ab92137ff4dfc8eeb4972b57e2d0b51a5c144990756bf7bbdc2  $work/runtime.zst" | sha256sum -c -
+          zstd -dc "$work/runtime.zst" > "$work/codex"
+          chmod 700 "$work/codex"
+          mkdir "$work/home" "$work/tmp" "$work/app"
+          printf '{"name":"sample","private":true}\n' > "$work/app/package.json"
+          archive=$(npm pack --silent --offline --ignore-scripts --pack-destination "$work")
+          npm install --prefix "$work/app" --offline --ignore-scripts --no-audit --no-fund "$work/$archive"
+          bin="$work/app/node_modules/.bin/agent-session-bridge-mcp"
+          clean=(env -i HOME="$work/home" TMPDIR="$work/tmp" PATH="$(dirname "$(command -v node)"):/usr/bin:/bin")
+          timeout 15s "${clean[@]}" "$bin" self-test
+          timeout 55s "${clean[@]}" node scripts/verify-codex.js "$work/codex" "$bin"
+          timeout 45s "${clean[@]}" node scripts/verify-parallel.js "$work/codex" "$bin"

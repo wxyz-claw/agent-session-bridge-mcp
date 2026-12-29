@@ -1,0 +1,133 @@
+// Local operator interface. Neither filesystem selection nor consent is an MCP tool.
+import {
+  accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync,
+  readSync, realpathSync, fstatSync, writeFileSync
+} from 'node:fs'
+import { createHash } from 'node:crypto'
+import { isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { BridgeError, checkModel, checkOwner, isRecord } from './contract.js'
+import { Bridge } from './bridge.js'
+
+const settings = 'project.json'
+const database = 'agent-session-bridge-mcp.sqlite'
+const fail = code => { throw new BridgeError(code) }
+const digest = data => createHash('sha256').update(data).digest('hex')
+const contains = (root, path) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
+
+function check(profile) {
+  if (!isRecord(profile) || profile.version !== 1 || typeof profile.binary !== 'string' ||
+      typeof profile.root !== 'string' || !isAbsolute(profile.binary) || !isAbsolute(profile.root) ||
+      !Number.isInteger(profile.port) || profile.port < 1024 || profile.port > 65535) fail('invalid_project')
+  checkOwner(profile.project)
+  if (profile.defaultModel !== undefined) checkModel(profile.defaultModel)
+}
+
+function ready(profile) {
+  try {
+    const { binary, root } = profile
+    if (realpathSync(binary) !== binary || realpathSync(root) !== root ||
+        !lstatSync(binary).isFile() || !lstatSync(root).isDirectory()) fail('project_unavailable')
+    accessSync(binary, constants.X_OK)
+  } catch { fail('project_unavailable') }
+}
+
+export function init(values) {
+  const { state, project, root, codex } = values
+  if (![state, root, codex].every(s => typeof s === 'string' && isAbsolute(s)) || !project) {
+    fail('absolute_paths_required')
+  }
+  let profile
+  try {
+    profile = { version: 1, project, root: realpathSync(root), binary: realpathSync(codex),
+      port: Number(values.port ?? 11434), defaultModel: values['default-model'] }
+  } catch { fail('project_unavailable') }
+  check(profile)
+  ready(profile)
+  const directory = join(realpathSync(resolve(state, '..')), resolve(state).split(sep).at(-1))
+  if (contains(profile.root, directory) || contains(directory, profile.root)) fail('state_inside_project')
+  try { mkdirSync(directory, { mode: 0o700 }) } catch (error) {
+    if (error.code === 'EEXIST') fail('state_exists')
+    throw error
+  }
+  new Bridge({ directory }).close()
+  writeFileSync(join(directory, settings), JSON.stringify(profile) + '\n', { flag: 'wx', mode: 0o600 })
+  return host(directory, profile)
+}
+
+export function projectAt(directory, required = false) {
+  const file = join(directory, settings)
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (!stat && !required) return
+  if (!stat) fail('project_not_found')
+  for (const [path, dir] of [[directory, true], [file, false], [join(directory, database), false]]) {
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    if (!st || st.uid !== process.getuid() || (st.mode & 0o077) ||
+        !(dir ? st.isDirectory() : st.isFile() && st.nlink === 1)) fail('unsafe_state')
+  }
+  const profile = JSON.parse(readFileSync(file, 'utf8'))
+  check(profile)
+  return profile
+}
+
+export function host(directory, profile) {
+  return { mcpServers: { 'agent-session-bridge-mcp': {
+    command: process.execPath,
+    args: [fileURLToPath(new URL('./cli.js', import.meta.url)),
+      'serve', '--state', realpathSync(directory), '--project', profile.project]
+  } } }
+}
+
+// Accept a single operator-selected regular file from a trusted local checkout.
+// No recursion, hidden components, links, binary data or device reads.
+function attachment(root, file) {
+  const parts = file.split('/')
+  if (parts.some(part => !part || part.startsWith('.') || /[\x00-\x1f\\\x7f]/u.test(part))) fail('unsafe_file')
+  const path = join(root, file)
+  const limit = 16384
+  try {
+    if (realpathSync(path) !== path || !contains(root, path)) fail('unsafe_file')
+    const stat = lstatSync(path)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) fail('unsafe_file')
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const actual = fstatSync(fd)
+      if (!actual.isFile() || actual.ino !== stat.ino || actual.dev !== stat.dev || actual.nlink !== 1 ||
+          realpathSync(path) !== path) fail('unsafe_file')
+      const data = Buffer.alloc(limit + 1)
+      let size = 0
+      while (size <= limit) {
+        const n = readSync(fd, data, size, data.length - size, null)
+        if (!n) break
+        size += n
+      }
+      if (size > limit || size !== actual.size) fail('unsafe_file')
+      const text = new TextDecoder('utf8', { fatal: true, ignoreBOM: true }).decode(data.subarray(0, size))
+      if (text.includes('\0')) fail('unsafe_file')
+      return text
+    } finally { closeSync(fd) }
+  } catch { fail('unsafe_file') }
+}
+
+export async function operate(bridge, profile, command, id, options) {
+  const { task } = bridge.call('task_status', { id })
+  if (task.workspace !== profile.project) fail('wrong_project')
+  if (command === 'deny') return bridge.decide({ id, operation: 'deny-' + id, decision: 'deny' })
+  if (!['pending', 'approved'].includes(task.state)) fail('check_task_status')
+  if (task.driver !== 'codex') fail('expected_native_task')
+  ready(profile)
+  const file = options.file
+  const input = file === undefined ? task.input :
+    task.input + '\n\nOperator-selected text from ' + JSON.stringify(file) + ':\n' + attachment(profile.root, file)
+  const preview = { id, sessionId: task.sessionId, parentId: task.parentId ?? null,
+    priorTurn: task.resume?.turnId ?? null, project: profile.project, root: profile.root,
+    binary: profile.binary, port: profile.port, model: task.model ?? null, file: file ?? null, input }
+  const approval = digest(JSON.stringify(preview))
+  if (command === 'review') return { ...preview, confirm: approval }
+  if (options.confirm !== approval) fail('review_required')
+  // No second read between comparison and submission. A crash between these
+  // two commits can only be resumed with the identical reviewed snapshot.
+  bridge.decide({ id, operation: 'grant-' + approval.slice(0, 48), decision: 'approve' }, approval)
+  return bridge.run({ id, operation: 'launch-' + approval.slice(0, 48), port: profile.port },
+    profile.binary, { approval, input })
+}
