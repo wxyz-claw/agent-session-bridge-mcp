@@ -129,5 +129,5 @@ export async function operate(bridge, profile, command, id, options) {
   // two commits can only be resumed with the identical reviewed snapshot.
   bridge.decide({ id, operation: 'grant-' + approval.slice(0, 48), decision: 'approve' }, approval)
   return bridge.run({ id, operation: 'launch-' + approval.slice(0, 48), port: profile.port },
-    profile.binary, { approval, input })
+    profile.binary, preview)
 }

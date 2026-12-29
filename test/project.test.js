@@ -122,11 +122,26 @@ test('operator context excludes hidden files, links, binary data, large files an
 test('restart after consent keeps the approval bound to the reviewed input', async t => {
   const { state, command, call } = fixture(t)
   const { task: { id } } = call('task_start', task)
-  const { confirm } = command(['review', id])
+  const { confirm, ...preview } = command(['review', id])
   const bridge = new Bridge({ directory: state })
   try {
     bridge.decide({ id, operation: 'grant-' + confirm.slice(0, 48), decision: 'approve' }, confirm)
     await assert.rejects(bridge.run({ id, operation: 'mismatch' }, binary), { code: 'review_required' })
+    await assert.rejects(bridge.run({ id, operation: 'changed' }, binary,
+      { ...preview, input: 'different text' }), { code: 'review_required' })
   } finally { bridge.close() }
   assert.equal(command(['approve', id, '--confirm', confirm]).current.state, 'completed')
+})
+
+test('operator preview preserves readable Unicode and escapes terminal direction controls', t => {
+  const { state, dir, call } = fixture(t)
+  const input = '请检查空输入。 \u202e line\u2028separator \u001b[31m'
+  const { task: { id } } = call('task_start', { ...task, input })
+  const result = spawnSync(process.execPath, [executable, 'review', id, '--state', state], {
+    cwd: dir, env: { HOME: dir, PATH: '/usr/bin:/bin' }, encoding: 'utf8', timeout: 5000
+  })
+  assert.equal(result.status, 0)
+  assert.ok(result.stdout.includes('请检查空输入。'))
+  assert.doesNotMatch(result.stdout, /[\u202e\u2028\u001b]/u)
+  assert.equal(JSON.parse(result.stdout).input, input)
 })

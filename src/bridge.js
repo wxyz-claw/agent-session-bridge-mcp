@@ -209,9 +209,9 @@ export class Bridge {
     const args = validate('task_run', input)
     checkBinary(binary)
     if (reviewed !== undefined) {
-      if (!reviewed || typeof reviewed.input !== 'string' ||
-          typeof reviewed.approval !== 'string' || !/^[a-f0-9]{64}$/.test(reviewed.approval)) fail('review_required')
-      args.approval = reviewed.approval
+      if (!reviewed || typeof reviewed.input !== 'string' || reviewed.id !== args.id ||
+          reviewed.port !== args.port || reviewed.binary !== binary) fail('review_required')
+      args.approval = createHash('sha256').update(JSON.stringify(reviewed)).digest('hex')
     }
     const fingerprint = createHash('sha256').update(binary).digest('hex')
     const receipt = this.#change('task_run', { ...args, fingerprint })

@@ -38,7 +38,7 @@ state="$HOME/.agent-session-example"
 
 3. The probe checks the native protocol without sending a turn. It cannot establish model access. Copy the JSON printed by `init` into your host's local MCP configuration, merging its `mcpServers` entry with any others. Adjust the outer key if necessary. The command and arguments use absolute paths. Restart your host and check that it lists nine tools. To print the same configuration later, run `"$bin" config --state "$state"`.
 
-The host starts the server over stdio. No HTTP listener or background service is needed. The project alias limits proposals to `example`. The runtime starts in an empty working directory. Only the local operator can attach one selected file as text at approval time.
+For another project, repeat setup with a different label and state directory and give each entry a distinct name in your host. The host starts the server over stdio. No HTTP listener or background service is needed. The project alias limits proposals to `example`. The runtime starts in an empty working directory. Only the local operator can attach one selected file as text at approval time.
 
 ## Review a task
 
@@ -66,6 +66,8 @@ Check the full text, project, model, local port, CLI and any prior turn. Treat t
 "$bin" approve "$id" --state "$state" --file src/example.js --confirm REPLACE_WITH_DIGEST
 ```
 
+Check `current.state` in the output. A successful command may still report a failed or unknown turn. The original launch receipt's `task.state` stays at `preparing`. If you see `check_task_status` or lose a reply, read `task_status` for that ID before doing anything else. Never repeat a submission to resolve an uncertain result.
+
 To refuse instead, use `"$bin" deny "$id" --state "$state"`. A changed file requires another review. The model can repeat file contents back to the host. No automatic approvals, shell access or project writes are provided.
 
 | In the MCP host | What to send |
@@ -75,7 +77,7 @@ To refuse instead, use `"$bin" deny "$id" --state "$state"`. A changed file requ
 | Follow up | `task_continue` with `id`, a new `operation` and `input`. Review and approve the new task separately. |
 | Start an independent review | `task_start` again with a different operation. Launch it from another terminal. |
 | Interrupt | `task_cancel` with `id` and a fresh `operation`. Check the terminal state. Completion may win. |
-| Reconnect | `task_list` or `operation_status` with the original operation key, then `task_status`. Never replay an uncertain submission. |
+| Reconnect | `task_list` with `{}` or `operation_status` with `{"operation":"review-1"}`, then `task_status`. Never replay an uncertain submission. |
 
 SQLite receipts and native session history survive an MCP reconnect. Keep the approval terminal open during a turn. If it dies, use [recovery](docs/codex.md#stop-or-recover). The [contract](docs/contract.md) covers pagination, deadlines, persistence and ownership.
 
@@ -91,7 +93,7 @@ To roll back, stop clients and point the host at the prior compatible binary wit
 
 The [control core](core/README.md) is a small library of rules for retry identity, evidence, recovery, ownership, session updates and concurrency. It has no server or storage of its own. This package includes the core, MCP server, SQLite storage, operator commands and native adapter together. You install only the application.
 
-The project supports [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with application-level tools. It implements neither ACP nor the optional MCP Tasks extension. The [native interoperability workflow](.github/workflows/native.yml) uses official CLI processes with synthetic local replies. Real inference, model quality and latency remain unverified. This independent project is compatible with Codex CLI and is not affiliated with or endorsed by OpenAI.
+The project supports [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with application-level tools. It implements neither ACP nor the optional MCP Tasks extension. The [native interoperability workflow](.github/workflows/native.yml) exercises two official CLI 0.173.0 processes, independent cancellation and cold resume against synthetic local replies on Linux x64. Real inference, model quality and latency remain unverified. This independent project is compatible with Codex CLI and is not affiliated with or endorsed by OpenAI.
 
 ## Install from the reviewed source
 

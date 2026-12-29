@@ -85,11 +85,20 @@ Each process uses the session’s private Codex home. The adapter checks `thread
 
 Ask the host to call `task_cancel` with the task ID and a new operation. If a turn may already be running, poll through `cancelling`. A cancellation acknowledgment alone cannot establish that the turn stopped. A successful completion can still win. On a lost reply, check `operation_status`, then `task_status`. Never issue another task to resolve an ambiguous submission automatically.
 
-If the launcher died, inspect the task, ensure the old worker is stopped and wait until `recoverAfter` (Unix milliseconds). Then use the operator command.
+For a configured project, set the original absolute paths, project label and task ID. The following read does not create missing state.
 
 ```sh
-operator_call task_recover "{\"id\":\"$id\",\"operation\":\"recover-review-1\"}"
+"$bin" call task_status "{\"id\":\"$id\"}" --state "$state" --project example
 ```
+
+If status is `approved`, no launch intent has committed. Once the old launcher is stopped, review again and repeat only the identical approval, or cancel. If status is `preparing`, `active` or `cancelling`, verify the original worker has exited and wait until `recoverAfter` (Unix milliseconds). Then reconcile that launch with a fresh operation key.
+
+```sh
+"$bin" call task_recover "{\"id\":\"$id\",\"operation\":\"recover-review-1\"}" \
+  --state "$state" --project example
+```
+
+For low-level unconfigured state, replace `--project example` in both commands with the original owner flag, for example `--owner sample`.
 
 Recovery before submission yields a failed task. After the submission boundary it yields `unknown`. It never dispatches a replacement, reconnects to a native thread or proves a remote process has stopped. Check [the state contract](contract.md) before choosing any follow-up.
 

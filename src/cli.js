@@ -51,7 +51,7 @@ function demo() {
 
 // Keep untrusted text and invisible direction controls escaped in a terminal.
 function print(value) {
-  console.log(JSON.stringify(value, null, 2).replace(/[\u007f-\uffff]/g,
+  console.log(JSON.stringify(value, null, 2).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g,
     ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')))
 }
 
