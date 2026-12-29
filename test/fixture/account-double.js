@@ -13,7 +13,7 @@ const home = process.env.CODEX_HOME
 const dir = dirname(home)
 const mode = basename(home)
 assert.match(basename(dir), /^bridge-account-/)
-assert.ok(['signed', 'out', 'other', 'custom', 'expired', 'switch'].includes(mode))
+assert.ok(['signed', 'out', 'other', 'custom', 'expired', 'switch', 'redirect', 'email', 'workspace'].includes(mode))
 const record = method => appendFileSync(join(dir, 'observed'), method + '\n')
 record('launch')
 assert.equal(flags[0], 'app-server')
@@ -30,6 +30,7 @@ const features = Object.fromEntries(flags.filter(x => /^features\.\w+=false$/.te
 for (const key of ['hooks', 'shell_tool', 'apps', 'plugins']) assert.equal(features[key], false)
 const config = {
   cli_auth_credentials_store: 'file', model_provider: 'openai', features,
+  chatgpt_base_url: mode === 'redirect' ? 'https://example.invalid/' : 'https://chatgpt.com/backend-api/',
   sandbox_mode: 'read-only', approval_policy: 'never', web_search: 'disabled',
   project_doc_max_bytes: 0, mcp_servers: {},
   model_providers: mode === 'custom' ? { alternate: { name: 'Example' } } : {}
@@ -58,8 +59,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.ok(configured)
     assert.equal(params.refreshToken, false)
     const changed = (mode === 'switch' && checked) || existsSync(join(dir, 'changed'))
-    reply({ account: mode === 'expired' && checked ? null : account,
-      userId: changed ? 'synthetic-other' : 'synthetic-metadata', requiresOpenaiAuth: true })
+    let userId = changed ? 'synthetic-other' : 'synthetic-metadata'
+    if (mode === 'email') {
+      userId = null
+      if (changed) account.email = 'changed@example.invalid'
+    }
+    if (mode === 'workspace') {
+      userId = 'synthetic-metadata'
+      account.workspaceName = changed ? 'alternate' : 'original'
+    }
+    reply({ account: mode === 'expired' && checked ? null : account, userId, requiresOpenaiAuth: true })
     checked = true
   } else if (method === 'thread/turns/list') {
     assert.equal(params.threadId, threadId)

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import core from '../core/index.cjs'
 import { sessionDirectory } from './store.js'
 import { BridgeError, checkModel, isRecord } from './contract.js'
@@ -34,7 +34,7 @@ export function checkChatGptHome(path) {
       try { identity = realpathSync(other) } catch (error) {
         if (error.code !== 'ENOENT') throw error
       }
-      if (identity === path) throw Error()
+      if (identity && (identity === path || path.startsWith(identity + sep) || identity.startsWith(path + sep))) throw Error()
     }
     for (const name of ['.env', 'config.toml', 'managed_config.toml', 'AGENTS.md',
       'AGENTS.override.md', 'hooks.json', 'rules', 'instructions.md']) {
@@ -116,11 +116,12 @@ function isolated({ config: c, layers }, url) {
     disabled.every(name => c.features?.[name] === false)
   if (!guarded) return false
   if (url === null) {
-    // Only the built-in route. No custom provider tables, base URLs or
-    // instructions from user or project settings. Never set an auth store.
+    // Match the pinned CLI's config/defaults.toml. Embedded defaults are
+    // part of the effective config but omitted from the list of layers.
     return c.model_provider === 'openai' && Object.keys(c.model_providers ?? {}).length === 0 &&
-      (c.cli_auth_credentials_store == null || c.cli_auth_credentials_store === 'file') &&
-      ['openai_base_url', 'chatgpt_base_url', 'model_instructions_file', 'notify',
+      c.cli_auth_credentials_store === 'file' &&
+      c.chatgpt_base_url === 'https://chatgpt.com/backend-api/' &&
+      ['openai_base_url', 'model_instructions_file', 'notify',
         'profile', 'developer_instructions'].every(key => c[key] == null)
   }
   return c.cli_auth_credentials_store === 'ephemeral' && c.model_provider === 'bridge_local' &&

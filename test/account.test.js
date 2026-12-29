@@ -77,14 +77,14 @@ test('login check stops before a thread and each online turn needs its own appro
   assert.equal(readFileSync(join(state, 'agent-session-bridge-mcp.sqlite')).includes('synthetic-metadata'), false)
 })
 
-for (const mode of ['out', 'other', 'custom']) {
+for (const mode of ['out', 'other', 'custom', 'redirect']) {
   test('no dispatch with incompatible CLI account or provider configuration (' + mode + ')', t => {
     const { init, command, call, observed } = fixture(t, mode)
     init()
-    const reason = mode === 'custom' ? 'unexpected_config' : 'chatgpt_login_required'
+    const reason = ['custom', 'redirect'].includes(mode) ? 'unexpected_config' : 'chatgpt_login_required'
     command(['check-login'], reason)
     call('task_start', task, 'check_login_first')
-    assert.equal(observed().filter(m => m === 'account/read').length, mode === 'custom' ? 0 : 1)
+    assert.equal(observed().filter(m => m === 'account/read').length, ['custom', 'redirect'].includes(mode) ? 0 : 1)
     assert.equal(observed().some(m => /^(thread|turn)\//.test(m)), false)
   })
 }
@@ -147,7 +147,7 @@ test('new startup configuration blocks even a previously reviewed task', t => {
   assert.deepEqual(observed(), prior)
 })
 
-for (const mode of ['signed', 'switch']) {
+for (const mode of ['signed', 'switch', 'email', 'workspace']) {
   test('a changed identity blocks the same home before dispatch (' + mode + ')', t => {
     const { init, command, call, observed, home, state } = fixture(t, mode)
     init()
@@ -157,7 +157,7 @@ for (const mode of ['signed', 'switch']) {
     assert.doesNotMatch(before, /synthetic-metadata/)
     const { task: { id } } = call('task_start', task)
     const { confirm } = command(['review', id])
-    if (mode === 'signed') {
+    if (mode !== 'switch') {
       writeFileSync(join(home, '..', 'changed'), '')
       command(['check-login'], 'login_changed')
     }
