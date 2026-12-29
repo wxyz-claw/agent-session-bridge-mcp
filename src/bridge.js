@@ -16,9 +16,17 @@ function fail(code) {
   throw new BridgeError(code)
 }
 
+// Bind submissions and continuations to the reviewed transport, without
+// putting an operator's local home or executable path in a task snapshot.
+export function routeFor({ binary, chatgptHome, loginPin }) {
+  if (chatgptHome === undefined) return undefined
+  return createHash('sha256').update(JSON.stringify(['openai', binary, chatgptHome, loginPin?.tag])).digest('hex')
+}
+
 function transition(db, task, name, args) {
   if (name === 'task_run') {
     if (task.driver !== 'codex' || task.state !== 'approved') fail('not_approved')
+    if (task.route !== args.route) fail('session_endpoint_changed')
     if (task.approval !== args.approval) fail('review_required')
     if (task.resume && task.resume.port !== args.port) fail('session_endpoint_changed')
     const deadline = Date.now() + args.timeout
@@ -61,10 +69,14 @@ export class Bridge {
   #directory
   #defaultModel
   #project
+  #route
+  #loginPin
 
-  constructor({ owner = 'local', directory, defaultModel, project, existing = false } = {}) {
+  constructor({ owner = 'local', directory, defaultModel, project, route, loginPin, existing = false } = {}) {
     if (project !== undefined) checkOwner(project)
     this.#project = project
+    this.#route = route
+    this.#loginPin = loginPin
     checkOwner(owner)
     this.#owner = owner
     if (defaultModel !== undefined) this.#defaultModel = checkModel(defaultModel)
@@ -131,6 +143,8 @@ export class Bridge {
     if (name === 'task_continue') {
       const prev = JSON.parse(this.#lookup(args.id).snapshot)
       if (!prev.sessionId) fail('not_persistent')
+      if (prev.route !== this.#route) fail('session_endpoint_changed')
+      if (prev.route) task.route = prev.route
       if (prev.id !== this.#head(prev.sessionId)) fail('stale_parent')
       if (!terminal(prev.state)) fail('session_busy')
       if (core.uncertain(prev.state)) fail('session_uncertain')
@@ -146,6 +160,8 @@ export class Bridge {
         workspace: prev.workspace, model: model ?? prev.model, resume }
     }
     if (driver === 'codex') {
+      if (this.#route && !this.#loginPin) fail('check_login_first')
+      if (this.#route) task.route = this.#route
       if (this.#directory) task.sessionId = id
       if (model ?? this.#defaultModel) task.model = model ?? this.#defaultModel
     }
@@ -208,6 +224,11 @@ export class Bridge {
   async run(input, binary, reviewed) {
     const args = validate('task_run', input)
     checkBinary(binary)
+    if (reviewed?.chatgptHome !== undefined) {
+      if (reviewed.provider !== 'openai' || Object.hasOwn(input, 'port') || !this.#directory) fail('review_required')
+      args.port = null
+      args.route = routeFor({ ...reviewed, loginPin: this.#loginPin })
+    }
     if (reviewed !== undefined) {
       if (!reviewed || typeof reviewed.input !== 'string' || reviewed.id !== args.id ||
           reviewed.port !== args.port || reviewed.binary !== binary) fail('review_required')
@@ -228,6 +249,10 @@ export class Bridge {
       return true
     })
     const turn = reviewed ? { ...receipt.task, input: reviewed.input } : receipt.task
+    if (args.route) {
+      turn.chatgptHome = reviewed.chatgptHome
+      turn.loginPin = this.#loginPin
+    }
     const result = await execute(binary, turn, {
       directory: this.#directory,
       submit: (threadId, model) => update(['preparing'], { state: 'active', threadId, model }),

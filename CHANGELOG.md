@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0-rc.4 — Opt-in CLI login
+
+- Add a dedicated ChatGPT login option for Codex CLI 0.173.0. Local loopback stays the default. No credentials are supplied or exported by the bridge.
+- Require a local identity check, explicit destination review and per-turn consent. Reject changed routes and detected changes of account.
+- Request no execution environments on thread creation and every turn. Cover login behavior with synthetic data and test the signed-out path with the official CLI.
+- Preserve the control core, nine MCP tools, SQLite schema and local project format.
+
 ## 0.3.0-rc.3 — Local installation
 
 - Add a packaged stdio self-test, version reporting and absolute host configuration.

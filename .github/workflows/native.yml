@@ -41,3 +41,4 @@ jobs:
           timeout 15s "${clean[@]}" "$bin" self-test
           timeout 55s "${clean[@]}" node scripts/verify-codex.js "$work/codex" "$bin"
           timeout 45s "${clean[@]}" node scripts/verify-parallel.js "$work/codex" "$bin"
+          timeout 40s "${clean[@]}" node scripts/verify-no-login.js "$work/codex" "$bin"

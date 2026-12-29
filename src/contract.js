@@ -22,7 +22,7 @@ function tool(name, description, properties, defaults = {}) {
 
 export const modelSpec = {
   type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$',
-  description: 'Codex only. Defaults to the configured local model or runtime default.'
+  description: 'Codex only. Defaults to the configured model or runtime default.'
 }
 
 const commands = [
