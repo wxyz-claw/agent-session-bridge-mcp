@@ -36,6 +36,12 @@ The bridge checks that the port is unchanged. Before resuming the thread, the ad
 
 A host may request a review using an alias. The terminal alone can select one bounded text file. The review digest covers the new prompt plus its destination and session reference. The launcher checks the digest before consent and passes the same in-memory text to the runtime. The project root never becomes the working directory. There is no background approval service. A person controlling the OS account controls the files and commands.
 
+### Keep online account selection with the operator
+
+The CLI can [load a dotenv file before initialization](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/arg0/src/lib.rs#L272-L284). An effective configuration check alone would arrive too late. Use a separate login directory, check it before launch, minimize the environment and require the built-in provider. The [packaged defaults](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/config/defaults.toml) contain a ChatGPT base URL even on an empty installation. Require its exact value and reject overrides. First use pins an observable login fingerprint. Both the history lookup and turn submission depend on a matching identity. Keep the login path and account fields out of task records.
+
+Read-only mode can permit filesystem reads. The pinned experimental API lets us request an empty execution environment list on [new threads](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/src/protocol/v2/thread.rs#L145-L153) and [every turn](https://github.com/openai/codex/blob/rust-v0.173.0/codex-rs/app-server-protocol/src/protocol/v2/turn.rs#L234-L241), including after resume. This is additional protection within a trusted installation.
+
 ## Regression map
 
 Run `npm test` from the checkout. The runtime tests use a synthetic subprocess.
@@ -49,6 +55,8 @@ Run `npm test` from the checkout. The runtime tests use a synthetic subprocess.
 | [Core](../test/core.test.js) | Replay windows, stale claims, evidence order, recovery choices, alias collisions and overlapping workspaces |
 | [Project](../test/project.test.js) | Generated host command, missing state, approval interruption, changed context, path restrictions and fresh consent |
 | [Installed client](../src/smoke.js) | Offline stdio discovery, operator isolation, reconnect and receipts |
+| [Account checks](../test/account.test.js) | Simulated login, changed identity, startup guard, route pinning, new consent, no account details in receipts |
+| [Empty login](../scripts/verify-no-login.js) | Installed bridge and signed-out official CLI, repeated denial before model use |
 | [Native concurrency](../scripts/verify-parallel.js) | Two isolated real processes, complete one, interrupt one, then check both launch receipts |
 | [Sessions](../test/session.test.js) | Resume after restart, fresh approval, stale parents, port and history mismatches, owner and cursor scope |
 

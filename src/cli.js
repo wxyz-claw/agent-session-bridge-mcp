@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util'
-import { Bridge, BridgeError } from './bridge.js'
+import { Bridge, BridgeError, routeFor } from './bridge.js'
 import { probe } from './codex.js'
 import { serve } from './mcp.js'
-import { host, init, operate, projectAt } from './project.js'
+import { host, init, loginStatus, operate, projectAt } from './project.js'
 import { smoke } from './smoke.js'
 import pkg from '../package.json' with { type: 'json' }
 
 const usage = `agent-session-bridge-mcp --version
 agent-session-bridge-mcp self-test
-agent-session-bridge-mcp init --state NEW_DIR --project NAME --root DIR --codex ABSOLUTE_PATH [--port NUMBER] [--default-model MODEL]
+agent-session-bridge-mcp init --state NEW_DIR --project NAME --root DIR --codex ABSOLUTE_PATH [--port NUMBER | --chatgpt-home DIR] [--default-model MODEL]
+agent-session-bridge-mcp check-login --state DIR
 agent-session-bridge-mcp config --state DIR
 agent-session-bridge-mcp review ID --state DIR [--file RELATIVE_PATH]
 agent-session-bridge-mcp approve ID --state DIR [--file RELATIVE_PATH] --confirm DIGEST
@@ -22,7 +23,7 @@ agent-session-bridge-mcp call TOOL JSON --state DIR [--owner NAME] [--default-mo
 Tools: task_start, task_continue, session_read, task_status, task_wait, task_list,
        task_step, task_cancel, operation_status
 Local operator only: task_decide, task_run (requires --codex), task_recover.
-Use a dedicated private directory. The native adapter uses a local Responses endpoint only.`
+Use a dedicated private directory. Loopback is the default. Online use requires a dedicated CLI-managed login.`
 
 function demo() {
   const bridge = new Bridge()
@@ -60,7 +61,7 @@ function parse() {
     const { values, positionals } = parseArgs({
       allowPositionals: true,
       options: {
-        version: { type: 'boolean' }, project: { type: 'string' }, root: { type: 'string' },
+        'chatgpt-home': { type: 'string' }, version: { type: 'boolean' }, project: { type: 'string' }, root: { type: 'string' },
         file: { type: 'string' }, confirm: { type: 'string' }, port: { type: 'string' },
         state: { type: 'string' }, owner: { type: 'string' },
         'default-model': { type: 'string' }, codex: { type: 'string' }, help: { type: 'boolean' }
@@ -74,8 +75,8 @@ function parse() {
       return { command }
     }
     if (command === 'init' && positionals.length === 1 &&
-        only('state', 'project', 'root', 'codex', 'port', 'default-model')) return { command, values }
-    if (command === 'config' && values.state && positionals.length === 1 && only('state')) return { command, values }
+        only('state', 'project', 'root', 'codex', 'port', 'default-model', 'chatgpt-home')) return { command, values }
+    if (['config', 'check-login'].includes(command) && values.state && positionals.length === 1 && only('state')) return { command, values }
     if (values.state && positionals.length === 2 && (
       (command === 'review' && only('state', 'file')) || (command === 'deny' && only('state')) ||
       (command === 'approve' && values.confirm && only('state', 'file', 'confirm'))
@@ -111,6 +112,7 @@ async function main() {
   }
   const directory = config?.directory ?? values.state
   const profile = projectAt(directory, !config || config.project !== undefined)
+  if (command === 'check-login') return print(await loginStatus(directory, profile))
   if (command === 'config') return print(host(directory, profile))
   if (profile) {
     if (config?.project !== undefined && profile.project !== config.project) throw new BridgeError('wrong_project')
@@ -119,7 +121,8 @@ async function main() {
     }
   }
   const bridge = new Bridge(profile
-    ? { directory, project: profile.project, defaultModel: profile.defaultModel, existing: true }
+    ? { directory, project: profile.project, defaultModel: profile.defaultModel,
+        route: routeFor(profile), loginPin: profile.loginPin, existing: true }
     : { ...config, existing: command === 'call' && tool !== 'task_start' })
   try {
     if (command === 'call' && profile && tool === 'task_decide' && args?.decision === 'approve' &&

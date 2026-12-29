@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import core from '../core/index.cjs'
 import { sessionDirectory } from './store.js'
 import { BridgeError, checkModel, isRecord } from './contract.js'
@@ -20,18 +21,76 @@ export function checkBinary(binary) {
   }
 }
 
-function launch(binary, root, url, persistent) {
+// Inspect only directory metadata. Never open a credential file or import
+// configuration from the operator's everyday CLI home.
+export function checkChatGptHome(path) {
+  try {
+    const st = lstatSync(path)
+    if (!st.isDirectory() || st.uid !== process.getuid() || st.mode & 0o077 ||
+        realpathSync(path) !== path) throw Error()
+    for (const other of [process.env.CODEX_HOME, process.env.HOME && join(process.env.HOME, '.codex')]) {
+      if (!other) continue
+      let identity
+      try { identity = realpathSync(other) } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+      if (identity && (identity === path || path.startsWith(identity + sep) || identity.startsWith(path + sep))) throw Error()
+    }
+    for (const name of ['.env', 'config.toml', 'managed_config.toml', 'AGENTS.md',
+      'AGENTS.override.md', 'hooks.json', 'rules', 'instructions.md']) {
+      if (lstatSync(join(path, name), { throwIfNoEntry: false })) throw Error()
+    }
+    const skills = join(path, 'skills')
+    const entry = lstatSync(skills, { throwIfNoEntry: false })
+    if (entry && (!entry.isDirectory() || readdirSync(skills).some(name => name !== '.system'))) throw Error()
+    const system = lstatSync(join(skills, '.system'), { throwIfNoEntry: false })
+    if (system && !system.isDirectory()) throw Error()
+  } catch { throw new BridgeError('unsafe_chatgpt_home') }
+}
+
+// account/read exposes account metadata, never a credential. Bind
+// the observable identity to one installation. Routing may be discovered
+// asynchronously, so use the stable account fields, not the backend origin.
+function identityTag({ userId, account }, salt) {
+  const id = userId || account.email
+  if (!salt || typeof id !== 'string' || !id) return
+  return createHash('sha256').update(JSON.stringify([
+    salt, userId ? 'userId' : 'email', id, account.workspaceName ?? null
+  ])).digest('hex')
+}
+
+function launch(binary, root, url, persistent, chatgptHome) {
   const cwd = join(root, 'work')
   const home = join(root, 'home')
-  const codexHome = join(root, 'codex')
+  const isolatedHome = join(root, 'codex')
+  const codexHome = chatgptHome ?? isolatedHome
   const tmp = join(root, 'tmp')
   if (!persistent) {
-    for (const path of [cwd, home, codexHome, tmp]) mkdirSync(path, { mode: 0o700 })
+    for (const path of [cwd, home, isolatedHome, tmp]) mkdirSync(path, { mode: 0o700 })
   }
-  const settings = [
+  const env = {
+    HOME: home, CODEX_HOME: isolatedHome, TMPDIR: tmp,
+    PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+    CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: '1'
+  }
+  if (chatgptHome !== undefined) {
+    checkChatGptHome(chatgptHome)
+    let version
+    try {
+      version = execFileSync(binary, ['--version'], {
+        cwd, env, encoding: 'utf8', timeout: 3000, maxBuffer: 512, stdio: ['ignore', 'pipe', 'ignore']
+      }).trim()
+    } catch { throw new BridgeError('binary_unavailable') }
+    if (version !== 'codex-cli 0.173.0') throw new BridgeError('unsupported_cli')
+    env.CODEX_HOME = chatgptHome
+  }
+  const provider = url === null ? ['model_provider="openai"'] : [
     'model_provider="bridge_local"',
     `model_providers.bridge_local={name="Loopback",base_url="${url}",wire_api="responses",request_max_retries=0,stream_max_retries=0}`,
-    'cli_auth_credentials_store="ephemeral"', 'shell_environment_policy.inherit="none"',
+    'cli_auth_credentials_store="ephemeral"'
+  ]
+  const settings = [
+    ...provider, 'project_root_markers=[]', 'shell_environment_policy.inherit="none"',
     'sandbox_mode="read-only"', 'approval_policy="never"', 'web_search="disabled"',
     'analytics.enabled=false', 'check_for_update_on_startup=false', 'mcp_servers={}',
     'project_doc_max_bytes=0', 'allow_login_shell=false', 'include_environment_context=false',
@@ -40,24 +99,32 @@ function launch(binary, root, url, persistent) {
   const child = spawn(binary, ['app-server', '--listen', 'stdio://',
     ...settings.flatMap(value => ['-c', value])], {
     cwd, shell: false, stdio: ['pipe', 'pipe', 'ignore'],
-    env: {
-      HOME: home, CODEX_HOME: codexHome, TMPDIR: tmp,
-      PATH: dirname(process.execPath) + ':/usr/bin:/bin'
-    }
+    env
   })
   return { child, codexHome, cwd }
 }
 
 function isolated({ config: c, layers }, url) {
   const provider = c?.model_providers?.bridge_local
-  return Array.isArray(layers) && layers.length > 0 && layers.every(layer =>
+  const guarded = Array.isArray(layers) && layers.length > 0 && layers.every(layer =>
     layer.name?.type === 'sessionFlags' ||
     (isRecord(layer.config) && Object.keys(layer.config).length === 0)
-  ) && c?.cli_auth_credentials_store === 'ephemeral' && c.model_provider === 'bridge_local' &&
+  ) && c &&
     c.sandbox_mode === 'read-only' && c.approval_policy === 'never' &&
     c.web_search === 'disabled' && c.project_doc_max_bytes === 0 &&
     isRecord(c.mcp_servers) && Object.keys(c.mcp_servers).length === 0 &&
-    disabled.every(name => c.features?.[name] === false) &&
+    disabled.every(name => c.features?.[name] === false)
+  if (!guarded) return false
+  if (url === null) {
+    // Match the pinned CLI's config/defaults.toml. Embedded defaults are
+    // part of the effective config but omitted from the list of layers.
+    return c.model_provider === 'openai' && Object.keys(c.model_providers ?? {}).length === 0 &&
+      c.cli_auth_credentials_store === 'file' &&
+      c.chatgpt_base_url === 'https://chatgpt.com/backend-api/' &&
+      ['openai_base_url', 'model_instructions_file', 'notify',
+        'profile', 'developer_instructions'].every(key => c[key] == null)
+  }
+  return c.cli_auth_credentials_store === 'ephemeral' && c.model_provider === 'bridge_local' &&
     provider?.base_url === url && provider.wire_api === 'responses' &&
     provider.requires_openai_auth === false && provider.request_max_retries === 0 &&
     provider.stream_max_retries === 0 && !provider.supports_websockets &&
@@ -72,7 +139,8 @@ function validThread(r, cwd, task) {
     (!task.resume || r.thread.id === task.resume.threadId) &&
     r.thread.cwd === cwd && r.cwd === cwd && typeof r.model === 'string' &&
     (!task.model || r.model === task.model) &&
-    r.modelProvider === 'bridge_local' && r.approvalPolicy === 'never' &&
+    r.modelProvider === (task.chatgptHome ? 'openai' : 'bridge_local') &&
+    (!task.chatgptHome || r.thread.cliVersion === '0.173.0') && r.approvalPolicy === 'never' &&
     r.approvalsReviewer === 'user' && r.sandbox?.type === 'readOnly' &&
     r.sandbox.networkAccess === false && Array.isArray(r.instructionSources) &&
     r.instructionSources.length === 0
@@ -93,7 +161,7 @@ function decline(id, method) {
 function conversation({ child, codexHome, cwd }, url, task, control) {
   return new Promise(resolve => {
     let threadId, turnId, answer, interrupt, interruptAt, settled, killTimer
-    let completed, proofTimer, proofDeadline
+    let completed, proofTimer, proofDeadline, selectedThread
     const early = []
     let earlyBytes = 0
     let expected = 1
@@ -151,7 +219,7 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
     function beginThread() {
       expected = 3
       const params = {
-        model: task.model, modelProvider: 'bridge_local', cwd,
+        model: task.model, modelProvider: url === null ? 'openai' : 'bridge_local', cwd,
         sandbox: 'read-only', approvalPolicy: 'never', approvalsReviewer: 'user'
       }
       if (task.resume) {
@@ -159,7 +227,7 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
           ...params, threadId: task.resume.threadId, excludeTurns: true
         } })
       } else {
-        send({ id: 3, method: 'thread/start', params: { ...params, ephemeral: !task.sessionId } })
+        send({ id: 3, method: 'thread/start', params: { ...params, environments: [], ephemeral: !task.sessionId } })
       }
     }
 
@@ -174,6 +242,25 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
       latest(7, threadId)
     }
 
+    function account(id) {
+      expected = id
+      send({ id, method: 'account/read', params: { refreshToken: false } })
+    }
+
+    function submit(result) {
+      threadId = result.thread.id
+      check()
+      if (settled || !control.submit(threadId, result.model)) return lost('withdrawn')
+      if (Date.now() >= task.deadline) return lost('timeout')
+      submitted = true
+      expected = 4
+      return send({ id: 4, method: 'turn/start', params: {
+        threadId, cwd, approvalPolicy: 'never', environments: [],
+        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        input: [{ type: 'text', text: task.input, text_elements: [] }]
+      } })
+    }
+
     function response({ id, result, error }) {
       if (id !== expected || id === 5) return // A raced interrupt may fail before completion arrives.
       if (error || !isRecord(result)) return lost(id === 6 ? 'history_unavailable' : 'rpc_error')
@@ -185,7 +272,21 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
           return send({ id: 2, method: 'config/read', params: { cwd, includeLayers: true } })
         case 2:
           if (!isolated(result, url)) return lost('unexpected_config')
+          if (url === null) return account(8)
           return task.resume ? latest(6, task.resume.threadId) : beginThread()
+        case 8:
+        case 9: {
+          // Keep only a local salted comparison tag. Never request a token.
+          if (result.requiresOpenaiAuth !== true || result.account?.type !== 'chatgpt') {
+            return lost('chatgpt_login_required')
+          }
+          const tag = identityTag(result, task.loginPin?.salt)
+          if (!tag) return lost('account_identity_unavailable')
+          if ((control || task.loginPin.tag) && tag !== task.loginPin.tag) return lost('login_changed')
+          if (!control) return finish({ state: 'ready', tag })
+          if (id === 9) return submit(selectedThread)
+          return task.resume ? latest(6, task.resume.threadId) : beginThread()
+        }
         case 6: {
           const last = result.data?.[0]
           if (last?.id !== task.resume.turnId || !core.rank(task.resume.status) ||
@@ -209,17 +310,11 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
             state: 'ready', cliVersion: result.thread.cliVersion,
             model: result.model, ephemeral: true, sandbox: 'readOnly', turnSubmitted: false
           })
-          threadId = result.thread.id
-          check()
-          if (settled || !control.submit(threadId, result.model)) return lost('withdrawn')
-          if (Date.now() >= task.deadline) return lost('timeout')
-          submitted = true
-          expected = 4
-          return send({ id: 4, method: 'turn/start', params: {
-            threadId, cwd, approvalPolicy: 'never',
-            sandboxPolicy: { type: 'readOnly', networkAccess: false },
-            input: [{ type: 'text', text: task.input, text_elements: [] }]
-          } })
+          if (url === null) {
+            selectedThread = { thread: { id: result.thread.id }, model: result.model }
+            return account(9)
+          }
+          return submit(result)
         case 4:
           if (!validId(result.turn?.id)) return lost('missing_turn')
           turnId = result.turn.id
@@ -239,6 +334,8 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
       const { method, params: p, id } = message
       if (!method) return response(message)
       if (id !== undefined) return send(decline(id, method))
+      if (url === null && method === 'account/updated' && (selectedThread || submitted) &&
+          p?.authMode !== 'chatgpt') return lost('login_changed')
       if (completed || !threadId || p?.threadId !== threadId) return
       if (!turnId) {
         // A notification can precede the corresponding RPC reply.
@@ -282,23 +379,24 @@ function conversation({ child, codexHome, cwd }, url, task, control) {
       } catch { lost('protocol_or_storage_error') }
     })
     send({ id: 1, method: 'initialize', params: {
-      clientInfo: { name: 'agent-session-bridge-mcp', version: pkg.version }
+      clientInfo: { name: 'agent-session-bridge-mcp', version: pkg.version },
+      capabilities: { experimentalApi: true }
     } })
   })
 }
 
 export async function execute(binary, task, control) {
-  const url = 'http://127.0.0.1:' + task.port + '/v1'
+  const url = task.chatgptHome === undefined ? 'http://127.0.0.1:' + task.port + '/v1' : null
   let root, session, result
   try {
     root = task.sessionId
       ? sessionDirectory(control.directory, task.sessionId, Boolean(task.resume))
       : mkdtempSync(join(tmpdir(), 'agent-session-bridge-'))
-    session = launch(binary, realpathSync(root), url, Boolean(task.sessionId))
+    session = launch(binary, realpathSync(root), url, Boolean(task.sessionId), task.chatgptHome)
     result = await conversation(session, url, task, control)
-  } catch {
+  } catch (error) {
     result = session && control ? { state: 'unknown', reason: 'runtime_lost' }
-      : { state: 'failed', reason: 'launch_failed' }
+      : { state: 'failed', reason: error instanceof BridgeError ? error.code : 'launch_failed' }
   }
   try {
     if (root && !task.sessionId) rmSync(root, { recursive: true, force: true, maxRetries: 2 })
@@ -312,4 +410,10 @@ export function probe(binary, model) {
   checkBinary(binary)
   if (model !== undefined) checkModel(model)
   return execute(binary, { model, port: 11434, deadline: Date.now() + 15000 })
+}
+
+export function checkLogin(binary, chatgptHome, loginPin) {
+  checkBinary(binary)
+  checkChatGptHome(chatgptHome)
+  return execute(binary, { chatgptHome, loginPin, deadline: Date.now() + 15000 })
 }

@@ -1,6 +1,6 @@
 {
   "name": "agent-session-bridge-mcp",
-  "version": "0.3.0-rc.3",
+  "version": "0.3.0-rc.4",
   "description": "Agent Session Bridge MCP — delegate coding tasks to persistent local threads with operator approval and recovery",
   "type": "module",
   "bin": { "agent-session-bridge-mcp": "src/cli.js" },
