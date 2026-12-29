@@ -8,6 +8,10 @@ This release targets a trusted single-user development environment. There is no 
 - An owner name separates records. It cannot authenticate people. Any process with the same OS privileges or arbitrary command execution could access the database or issue operator commands. The bridge has no network-facing server, identity provider, quota or multi-user boundary. Do not expose it as a network service.
 - Treat all task input and model output as untrusted text. Do not execute returned code, follow instructions embedded in output or paste arbitrary data into the shell. Keep inputs free of credentials and personal data.
 
+## Project context
+
+Use a stable, trusted local checkout and a separate private state directory. The operator can attach one non-hidden UTF-8 file of at most 16 KiB. Absolute paths, parent traversal, links and non-regular files are rejected. These checks assume that nobody is racing filesystem changes. A file extension or a confirmation digest does not make content safe. Review the bytes and destination before each launch. The local service and native history receive the selected text. It may be repeated in answers, including to the MCP host. The digest is a consistency check, not a credential.
+
 ## Runtime and state
 
 - Use a trusted, independently installed CLI on a dedicated machine or in a disposable container. The subprocess receives a minimal environment. Each session starts with its own home, empty working directory and isolated Codex home. Subsequent turns reuse these directories. The bridge disables several tools, requests a read-only sandbox, rejects unexpected configuration and declines runtime permission requests. It does not implement OS isolation. System or managed settings may load before the handshake. A read-only sandbox can still allow file reads. Tool network restrictions do not govern all CLI or inference activity.

@@ -19,18 +19,20 @@ function createIfAbsent(create) {
   }
 }
 
-function stateFile(directory) {
+function stateFile(directory, existing) {
   if (typeof directory !== 'string' || !directory || typeof process.getuid !== 'function') {
     throw new BridgeError('invalid_state')
   }
   const path = resolve(directory)
-  createIfAbsent(() => mkdirSync(path, { mode: 0o700 }))
+  if (!existing) createIfAbsent(() => mkdirSync(path, { mode: 0o700 }))
+  if (existing && !existsSync(path)) throw new BridgeError('state_not_found')
   ensurePrivate(path, true)
   const legacy = join(path, 'runbridge.sqlite')
   const preferred = join(path, 'agent-session-bridge-mcp.sqlite')
   if (existsSync(legacy) && existsSync(preferred)) throw new BridgeError('ambiguous_state')
   const file = existsSync(legacy) ? legacy : preferred
-  createIfAbsent(() => closeSync(openSync(file, 'wx', 0o600)))
+  if (existing && !existsSync(file)) throw new BridgeError('state_not_found')
+  if (!existing) createIfAbsent(() => closeSync(openSync(file, 'wx', 0o600)))
   ensurePrivate(file, false)
   return file
 }
@@ -101,8 +103,8 @@ function initialize(db) {
   indexSessions(db)
 }
 
-export function openStore(directory) {
-  const db = new DatabaseSync(directory === undefined ? ':memory:' : stateFile(directory), {
+export function openStore(directory, existing = false) {
+  const db = new DatabaseSync(directory === undefined ? ':memory:' : stateFile(directory, existing), {
     timeout: 3000
   })
   try {

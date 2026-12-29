@@ -30,6 +30,10 @@ try {
   writeFileSync(join(work, 'package.json'), '{"name":"fixture","version":"0.0.0","private":true}')
   run('npm', ['install', '--no-save', './' + pack.filename])
   const bin = join(work, 'node_modules/.bin/agent-session-bridge-mcp')
+  assert.equal(run(bin, ['--version']).trim(), pkg.version)
+  assert.deepEqual(JSON.parse(run(bin, ['self-test'])), {
+    result: 'pass', transport: 'stdio', offline: true, reconnected: true, replayed: true
+  })
   const demo = JSON.parse(run(bin, ['demo']))
   assert.equal(demo.result, 3)
   assert.equal(demo.retryReusedTask, true)

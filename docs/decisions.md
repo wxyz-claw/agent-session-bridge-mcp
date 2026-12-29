@@ -32,6 +32,10 @@ For a session saved on disk, `task_continue` requires its latest task as the par
 
 The bridge checks that the port is unchanged. Before resuming the thread, the adapter compares the prior turn ID and status with the latest entry in runtime history. This extra read prevents a stale local view from silently selecting another turn.
 
+### Bind project context at the operator terminal
+
+A host may request a review using an alias. The terminal alone can select one bounded text file. The review digest covers the new prompt plus its destination and session reference. The launcher checks the digest before consent and passes the same in-memory text to the runtime. The project root never becomes the working directory. There is no background approval service. A person controlling the OS account controls the files and commands.
+
 ## Regression map
 
 Run `npm test` from the checkout. The runtime tests use a synthetic subprocess.
@@ -43,6 +47,9 @@ Run `npm test` from the checkout. The runtime tests use a synthetic subprocess.
 | [Recovery](../test/recovery.test.js) | Worker loss after submission and receipts across a store upgrade |
 | [Transport](../test/stdio.test.js) | Operator boundary, cancellation of a wait and progress under backpressure |
 | [Core](../test/core.test.js) | Replay windows, stale claims, evidence order, recovery choices, alias collisions and overlapping workspaces |
+| [Project](../test/project.test.js) | Generated host command, missing state, approval interruption, changed context, path restrictions and fresh consent |
+| [Installed client](../src/smoke.js) | Offline stdio discovery, operator isolation, reconnect and receipts |
+| [Native concurrency](../scripts/verify-parallel.js) | Two isolated real processes, complete one, interrupt one, then check both launch receipts |
 | [Sessions](../test/session.test.js) | Resume after restart, fresh approval, stale parents, port and history mismatches, owner and cursor scope |
 
 [Hosted CI](../.github/workflows/ci.yml) also runs the demo, a fixed in-memory [benchmark](../scripts/bench.js), and offline install checks for the [core](../scripts/pack-core.js) and [CLI](../scripts/consumer.js). The benchmark checks page counts, ordering and replay. Its timings describe local simulation work.

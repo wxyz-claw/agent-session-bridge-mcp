@@ -1,79 +1,121 @@
 # Agent Session Bridge MCP
 
-Ask for a review of a code snippet from your MCP host. Approve each turn in a local terminal, keep working, then reconnect to read the answer or ask a follow-up in the same session.
+Delegate a code review from an MCP host, approve the exact prompt in a terminal, and return later to read the answer or ask a follow-up. Two reviews of the same project can run independently. Cancelling one targets its own native turn.
 
-**Source preview 0.3.0-rc.2** · Linux or macOS · Node.js 24.14+ with built-in SQLite · npm · no registry dependencies
+**Local release candidate 0.3.0-rc.3** · Linux or macOS · Node.js 24.14+ with built-in SQLite · MCP stdio · MIT
 
-The stdio server records tasks and operation receipts in SQLite. You can check status, wait, cancel and recover after a lost reply. If a submission has an unknown outcome, inspect the receipt before taking another action. Never replay uncertain work automatically.
+The server runs on your machine. It needs no hosted gateway or npm registry packages. The offline self-test needs no model. Real turns use your separately installed [Codex CLI](https://github.com/openai/codex/releases/tag/rust-v0.173.0) and a **keyless local model server** supporting streamed Responses. This adapter does not use a saved login, subscription or API key. It reviews text. It cannot edit your repository.
 
-Three simulations run offline. The experimental adapter is compatible with the [Codex CLI App Server](https://developers.openai.com/codex/app-server/). For model-backed turns you need a separately installed CLI and a trusted, keyless local server with a model that supports streaming `POST /v1/responses`. Follow the [runtime guide](docs/codex.md) before submitting a task. Each session uses an empty isolated working directory. Workspace labels grant no repository access. Supply only the snippet you want reviewed.
+## Install and test
 
-An earlier adapter revision exercised Codex CLI 0.173.0 with synthetic replies. The full standalone two-process native path, real model inference and end-to-end latency remain unverified for this preview. The offline tests use synthetic inputs. This independent project provides no account or subscription access and is not affiliated with or endorsed by OpenAI.
-
-## Try it in a checkout
-
-Use Linux or macOS with Node.js 24.14+ and npm. The package has no runtime dependencies. Some Node builds emit a SQLite warning on stderr.
+Use a terminal with Git and Node.js on your PATH. Pick a new application directory. These commands leave existing installations alone.
 
 ```sh
-npm run demo
+app="$HOME/agent-session-bridge-rc3"
+git clone --depth 1 https://github.com/wxyz-claw/agent-session-bridge-mcp.git "$app"
+git -C "$app" rev-parse HEAD
+bin="$app/src/cli.js"
+"$bin" --version
+"$bin" self-test
 ```
 
-The in-memory demo counts three words. It retries the request, approves it once and advances two simulated ticks. To check an installed Codex CLI without running a model, use `node src/cli.js probe local-test --codex "$(command -v codex)"`. See the [runtime guide](docs/codex.md) for a real task and the optional end-to-end fixture.
+Record the commit for rollback. To reproduce a particular build, use a full clone and `git -C "$app" switch --detach REVIEWED_COMMIT` before running it. No build step is required. A successful self-test prints `"result": "pass"`. It starts the real stdio server with temporary state, submits a simulation, checks that the host cannot approve it, approves locally, reconnects and checks the original receipt. A SQLite warning on stderr is harmless.
 
-## Install from the reviewed source
+## Connect a local project
 
-Pack a local archive and install it in an empty consumer project. Nothing is fetched from a registry. This example uses a temporary folder. For a persistent setup, replace the `work=` line with `work="$(mktemp -d "$HOME/bridge-XXXXXXXX")"` and keep that private directory and its contents across restarts.
+1. Install a compatible official CLI and start a trusted local Responses server. Check [runtime requirements](docs/codex.md#requirements) and [security](SECURITY.md). Choose a **local** model already available on that service. The example assumes port 11434.
+2. Set the two example values below. Use a new state directory outside the checkout. Its parent must exist. Use one private state directory per project.
 
 ```sh
-archive="$PWD/$(npm pack --offline --ignore-scripts --silent)"
-work="$(mktemp -d)"
-cd "$work"
-printf '{"name":"example","private":true}\n' > package.json
-npm install --offline --ignore-scripts --no-audit --no-fund "$archive"
-bin="$PWD/node_modules/.bin/agent-session-bridge-mcp"
-state="$PWD/tasks"
-"$bin" demo
+root="$HOME/example-project"
+model="replace-with-your-local-model"
+codex_bin="$(command -v codex)"
+state="$HOME/.agent-session-example"
+"$bin" probe "$model" --codex "$codex_bin"
+"$bin" init --state "$state" --project example --root "$root" \
+  --codex "$codex_bin" --default-model "$model" --port 11434
 ```
 
-## Connect your MCP host
+3. The probe checks the native protocol without sending a turn. It cannot establish model access. Copy the JSON printed by `init` into your host's local MCP configuration, merging its `mcpServers` entry with any others. Adjust the outer key if necessary. The command and arguments use absolute paths. Restart your host and check that it lists nine tools. To print the same configuration later, run `"$bin" config --state "$state"`.
 
-Use the absolute paths printed by `printf '%s\n' "$bin" "$state"` from the consumer project. Use a fresh private state directory outside the checkout. The server creates it under an existing private parent. The database filename changed for this preview. Keep earlier state directories separate and never resubmit work merely because an old receipt is missing. Adapt the outer key to your host.
+For another project, repeat setup with a different label and state directory and give each entry a distinct name in your host. The host starts the server over stdio. No HTTP listener or background service is needed. The project alias limits proposals to `example`. The runtime starts in an empty working directory. Only the local operator can attach one selected file as text at approval time.
 
-```json
-{
-  "mcpServers": {
-    "agent-session-bridge-mcp": {
-      "command": "/absolute/path/to/node_modules/.bin/agent-session-bridge-mcp",
-      "args": ["serve", "--state", "/absolute/path/to/tasks", "--owner", "sample"]
-    }
-  }
-}
-```
+## Review a task
 
-Ask the host to use `task_start` with this example. Replace `local-model` with a model your local service actually serves.
+Ask the host to call `task_start` with this input. Use a fresh operation key for each new request.
 
 ```json
 {
   "operation": "review-1",
   "workspace": "example",
   "driver": "codex",
-  "model": "local-model",
-  "input": "Review this JavaScript function for empty input: const first = xs => xs[0]"
+  "input": "Review the supplied function for empty input and propose one test."
 }
 ```
 
-Use the [operator walkthrough](docs/codex.md#review-and-run) to inspect, approve and run it. The host can use `task_wait` or `task_status`, read the session with `session_read` and ask another question with `task_continue`. Pass the session’s `latestId` as the new request’s `id` and choose a fresh operation key. The operator reviews and launches each turn separately.
+The host gets a pending task. In your terminal, substitute its UUID and a **non-sensitive** project-relative UTF-8 file (up to 16 KiB). Omit `--file` from both commands to review just the prompt.
 
-Use `task_list` to find tasks, `operation_status` to recover receipts and `task_cancel` to request an interrupt. Only simulations use `task_step`.
+```sh
+id="replace-with-task-uuid"
+"$bin" review "$id" --state "$state" --file src/example.js
+```
 
-The bridge provides application-level tools over [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). SQLite stores tasks and operation receipts. The CLI persists native thread history under the same state directory. No [ACP editor session](https://agentclientprotocol.com/get-started/introduction) or optional [MCP Tasks extension](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks) is required or implemented.
+Check the full text, project, model, local port, CLI and any prior turn. Treat the text as untrusted. If you agree, copy the `confirm` digest from that preview. The following command submits one turn and waits for it to settle.
+
+```sh
+"$bin" approve "$id" --state "$state" --file src/example.js --confirm REPLACE_WITH_DIGEST
+```
+
+Check `current.state` in the output. A successful command may still report a failed or unknown turn. The original launch receipt's `task.state` stays at `preparing`. If you see `check_task_status` or lose a reply, read `task_status` for that ID before doing anything else. Never repeat a submission to resolve an uncertain result.
+
+To refuse instead, use `"$bin" deny "$id" --state "$state"`. A changed file requires another review. The model can repeat file contents back to the host. No automatic approvals, shell access or project writes are provided.
+
+| In the MCP host | What to send |
+| --- | --- |
+| Check or wait | `task_status` or `task_wait` with `id`. A wait timeout leaves the task running. |
+| Read a session | `session_read` with any task ID as `id`. Use `latestId` for the next turn. |
+| Follow up | `task_continue` with `id`, a new `operation` and `input`. Review and approve the new task separately. |
+| Start an independent review | `task_start` again with a different operation. Launch it from another terminal. |
+| Interrupt | `task_cancel` with `id` and a fresh `operation`. Check the terminal state. Completion may win. |
+| Reconnect | `task_list` with `{}` or `operation_status` with `{"operation":"review-1"}`, then `task_status`. Never replay an uncertain submission. |
+
+SQLite receipts and native session history survive an MCP reconnect. Keep the approval terminal open during a turn. If it dies, use [recovery](docs/codex.md#stop-or-recover). The [contract](docs/contract.md) covers pagination, deadlines, persistence and ownership.
+
+## Upgrade, roll back or uninstall
+
+Keep application files separate from private state. Stop new proposals, settle active work, quit the host and close launchers. Back up the complete state directory privately, including native session folders. Never commit it.
+
+Install the next reviewed version alongside the old one and run its self-test. For a configured project, run the new executable's `config --state` with the **same absolute state directory**, replace the host entry, restart and verify a known receipt. Do not run `init` again. This release uses SQLite schema 3. Existing unconfigured rc.2 installations can keep using their original command, state and owner. Use a fresh directory for the new project workflow.
+
+To roll back, stop clients and point the host at the prior compatible binary with the latest state. A version predating project approval cannot enforce this workflow. Do not use it to launch configured tasks. Never restore a stale database over newer receipts. To uninstall, remove the host entry and the dedicated application directory. Retain the private state until all outstanding outcomes are accounted for. Removing it permanently discards receipts and native history.
+
+## What is shared?
+
+The [control core](core/README.md) is a small library of rules for retry identity, evidence, recovery, ownership, session updates and concurrency. It has no server or storage of its own. This package includes the core, MCP server, SQLite storage, operator commands and native adapter together. You install only the application.
+
+The project supports [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with application-level tools. It implements neither ACP nor the optional MCP Tasks extension. The [native interoperability workflow](.github/workflows/native.yml) exercises two official CLI 0.173.0 processes, independent cancellation and cold resume against synthetic local replies on Linux x64. Real inference, model quality and latency remain unverified. This independent project is compatible with Codex CLI and is not affiliated with or endorsed by OpenAI.
+
+## Install from the reviewed source
+
+As an alternative to running the checkout, pack and install in a new, private consumer directory. From the directory containing package.json, run the following commands.
+
+```sh
+work="$(mktemp -d "$HOME/bridge-XXXXXXXX")"
+archive="$(npm pack --offline --ignore-scripts --silent --pack-destination "$work")"
+mkdir "$work/app"
+printf '{"name":"example","private":true}\n' > "$work/app/package.json"
+npm install --prefix "$work/app" --offline --ignore-scripts --no-audit --no-fund "$work/$archive"
+bin="$work/app/node_modules/.bin/agent-session-bridge-mcp"
+"$bin" self-test
+```
 
 ## Exercise receipts without a model
 
-From the consumer project, run this simulation and inspect the result before deciding.
+Use a separate temporary store for this simulation. Inspect the result before deciding.
 
 ```sh
-bridge_sample_call() { "$bin" call "$1" "$2" --state "$state" --owner sample; }
+sample_state="$(mktemp -d)"
+bridge_sample_call() { "$bin" call "$1" "$2" --state "$sample_state" --owner sample; }
 receipt=$(bridge_sample_call task_start '{"operation":"request-1","driver":"echo","workspace":"docs","input":"hello"}')
 id=$(node -p 'JSON.parse(process.argv[1]).task.id' "$receipt")
 bridge_sample_call task_status "{\"id\":\"$id\"}"

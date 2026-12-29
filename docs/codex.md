@@ -1,10 +1,10 @@
 # Local Codex sessions
 
-Use this driver for a bounded coding question such as reviewing a snippet, explaining a failing assertion or comparing two proposed changes. Supply the necessary context in the prompt. The runtime starts in an empty directory dedicated to the session. The workspace label is for organizing tasks.
+Use this driver for a bounded coding question such as reviewing a snippet, explaining a failing assertion or comparing two proposed changes. Supply the necessary context in the prompt. The runtime starts in an empty directory dedicated to the session. Configured projects restrict the workspace label. Only the operator can add a file to the prompt.
 
 ## Requirements
 
-1. Install a trusted official [Codex CLI](https://github.com/openai/codex/releases/tag/rust-v0.173.0) separately. An earlier revision exercised CLI **0.173.0** on macOS against synthetic local responses. This preview still needs end-to-end native validation. The CLI labels App Server experimental. Other builds must meet the same runtime checks.
+1. Install a trusted official [Codex CLI](https://github.com/openai/codex/releases/tag/rust-v0.173.0) separately. The Linux interoperability workflow pins CLI **0.173.0** and checks its release digest before execution. The CLI labels App Server experimental. Other builds must meet the same runtime checks.
 2. For real inference, run a trusted local server implementing streamed `POST /v1/responses`. The [Codex provider configuration guide](https://developers.openai.com/codex/config-advanced/) documents this interface. For example, a local [Ollama installation supporting Responses](https://docs.ollama.com/api/openai-compatibility) normally listens on port 11434. Choose an already installed local model that supports the requests your Codex version sends. Ensure the server stays local and does not proxy requests or use cloud models. Server compatibility and model quality vary.
 3. Use an isolated, trusted machine or container with no sensitive projects, managed integrations or personal data. Review [the security boundary](../SECURITY.md). Verify the CLI path yourself. Never accept an executable path or endpoint from a tool call.
 
@@ -21,9 +21,31 @@ codex_bin="$(command -v codex)"
 
 Omit `local-test` to inspect the CLI’s default model. A successful probe returns `ready` with `turnSubmitted: false`. It initializes the real stdio process, checks effective configuration and creates an ephemeral read-only thread. It sends no turn and cannot establish model availability. The driver validates capabilities instead of requiring an exact executable version.
 
+## Configured projects
+
+Follow [Connect a local project](../README.md#connect-a-local-project). Use a private state directory per project and a trusted local root. The project label is the only workspace this configuration accepts. Multiple host entries need distinct names. Keep the generated command and arguments intact. For configured state, omit `--owner`, `--default-model` and `--codex` on subsequent commands.
+
+```sh
+operator_call() { "$bin" call "$1" "$2" --state "$state" --project example; }
+operator_call task_list '{}'
+id='replace-with-task-id'
+operator_call task_status "{\"id\":\"$id\"}"
+"$bin" review "$id" --state "$state"
+```
+
+The preview contains the exact text for the new turn, selected binary, project, model, endpoint port and parent reference. An explicit requested model takes priority over the default. A null model lets the CLI choose. Check prior history with `session_read` before approving any continuation. If necessary, inspect the original session separately. The preview cannot reproduce the entire native transcript or system instructions.
+
+For a trusted text file, append `--file relative/path.js` to **both** preview and approval. Only the operator selects files. The executable re-reads the file and compares a digest of the preview, then submits those exact in-memory bytes as part of the prompt. There is no directory scan. Use a trusted, stable checkout. Do not attach secrets. Inspect the preview, then explicitly choose one action.
+
+```sh
+"$bin" approve "$id" --state "$state" --confirm REPLACE_WITH_DIGEST
+```
+
+To reject a pending proposal run `"$bin" deny "$id" --state "$state"`. A configured approval launches one turn with a two-minute deadline. A decision and the launch intent are separate durable transitions. If only `approved` is recorded after a crash, confirm the old launcher has exited, review the same input and repeat the same approval. A changed digest cannot dispatch that approved task. Cancel it if necessary. For any later state read status before taking further action.
+
 ## Review and run
 
-Use the task ID returned by the host in the README example, or find it with `task_list`. Replace the placeholder with the exact UUID. Keep the state directory and owner identical to the server’s.
+This lower-level example is only for a separate, unconfigured database created without `init`. Use the same state and owner for both server and terminal. For example, choose a fresh private `state` and launch the host command with `serve --state DIR --owner sample`. Request a task with the host and obtain its UUID. Never point this example at configured state.
 
 ```sh
 id='replace-with-returned-task-id'
@@ -55,7 +77,7 @@ id=$(node -p 'JSON.parse(process.argv[1]).task.id' "$next")
 operator_call task_status "{\"id\":\"$id\"}"
 ```
 
-Check the new prompt, model, parent and original context. If you agree, run the two approval and launch commands above with the new ID, fresh keys `permit-review-2` and `launch-review-2`, and the original port. In parallel, the host can call `task_wait` with the new ID and a timeout in milliseconds. If the wait times out, repeat the read. A reconnect to MCP leaves the separate launcher running.
+Check the new prompt, model, parent and original context. For a configured project, preview the new ID and use its new confirmation digest. For unconfigured state use fresh approval and launch keys and the original port. In parallel, the host can call `task_wait` with the new ID and a timeout in milliseconds. If the wait times out, repeat the read. A reconnect to MCP leaves the separate launcher running.
 
 Each process uses the session’s private Codex home. The adapter checks `thread/turns/list`, then calls `thread/resume` with the original thread ID. The local service may receive previous turns again. Protect the whole state directory. A lost or changed history cannot be reconstructed from the clipped task results.
 
@@ -63,14 +85,25 @@ Each process uses the session’s private Codex home. The adapter checks `thread
 
 Ask the host to call `task_cancel` with the task ID and a new operation. If a turn may already be running, poll through `cancelling`. A cancellation acknowledgment alone cannot establish that the turn stopped. A successful completion can still win. On a lost reply, check `operation_status`, then `task_status`. Never issue another task to resolve an ambiguous submission automatically.
 
-If the launcher died, inspect the task, ensure the old worker is stopped and wait until `recoverAfter` (Unix milliseconds). Then use the operator command.
+For a configured project, set the original absolute paths, project label and task ID. The following read does not create missing state.
 
 ```sh
-operator_call task_recover "{\"id\":\"$id\",\"operation\":\"recover-review-1\"}"
+"$bin" call task_status "{\"id\":\"$id\"}" --state "$state" --project example
 ```
+
+If status is `approved`, no launch intent has committed. Once the old launcher is stopped, review again and repeat only the identical approval, or cancel. If status is `preparing`, `active` or `cancelling`, verify the original worker has exited and wait until `recoverAfter` (Unix milliseconds). Then reconcile that launch with a fresh operation key.
+
+```sh
+"$bin" call task_recover "{\"id\":\"$id\",\"operation\":\"recover-review-1\"}" \
+  --state "$state" --project example
+```
+
+For low-level unconfigured state, replace `--project example` in both commands with the original owner flag, for example `--owner sample`.
 
 Recovery before submission yields a failed task. After the submission boundary it yields `unknown`. It never dispatches a replacement, reconnects to a native thread or proves a remote process has stopped. Check [the state contract](contract.md) before choosing any follow-up.
 
 ## Reproduce the wire test
 
 From a checkout with a separately installed CLI, run `node scripts/verify-codex.js "$(command -v codex)"`. This optional check requires permission to bind one temporary loopback port. It runs the real app-server with an in-process synthetic Responses endpoint and checks a successful turn, a second process resuming the same thread with the prior question and answer, confirmed interruption, a 401 rejection and replay without a second submission. No model is used. The regular test suite needs neither network sockets nor Codex.
+
+The [native workflow](../.github/workflows/native.yml) also installs a fresh archive, tests a generated MCP host command with one reviewed fixture file and starts two real CLI processes concurrently under the same workspace label. It holds the first synthetic stream open until the second completes, cancels the first and checks that retrying the launch receipts sends no extra requests. To reproduce from the checkout with the separately installed bridge, run `node scripts/verify-parallel.js "$codex_bin" "$bin"`. Use an isolated environment with adequate resources. The fixture cannot measure real inference quality, speed or account access.
